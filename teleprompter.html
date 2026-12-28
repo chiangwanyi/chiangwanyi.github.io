@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>提词器 - 在线工具集合</title>
+  <!-- 本地资源，无外部 CDN 依赖（国内访问快且可离线使用） -->
+  <link rel="stylesheet" href="./assets/tailwind.css">
+  <script src="./assets/vue.global.prod.js"></script>
+  <style>
+    /* 隐藏滚动条但保留滚动功能 */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="bg-zinc-950 text-white antialiased overflow-hidden">
+  <div id="app" class="flex flex-col h-screen">
+    
+    <!-- 顶部控制栏 -->
+    <header class="flex flex-wrap items-center justify-between gap-4 px-6 py-3 bg-zinc-900 border-b border-zinc-800 z-20 shrink-0">
+      <div class="flex items-center gap-3">
+        <span class="text-lg font-bold tracking-wide text-emerald-400">提词器</span>
+        
+        <!-- 播放/暂停按钮 -->
+        <button 
+          @click="togglePlay"
+          :class="isPlaying ? 'bg-amber-500 hover:bg-amber-600' : 'bg-emerald-500 hover:bg-emerald-600'"
+          class="px-4 py-1.5 rounded-lg font-medium text-sm text-zinc-950 transition-colors cursor-pointer"
+        >
+          {{ isPlaying ? '暂停 (Space)' : '开始 (Space)' }}
+        </button>
+
+        <!-- 重置按钮 -->
+        <button 
+          @click="resetScroll"
+          class="px-3 py-1.5 rounded-lg text-sm bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
+        >
+          回到顶部
+        </button>
+      </div>
+
+      <!-- 参数调节区 -->
+      <div class="flex flex-wrap items-center gap-5 text-sm text-zinc-300">
+        <!-- 速度调节 -->
+        <label class="flex items-center gap-2">
+          <span>速度: {{ speed }}</span>
+          <input type="range" v-model.number="speed" min="1" max="10" class="w-24 accent-emerald-400 cursor-pointer" />
+        </label>
+
+        <!-- 字号调节 -->
+        <label class="flex items-center gap-2">
+          <span>字号: {{ fontSize }}px</span>
+          <input type="range" v-model.number="fontSize" min="24" max="120" step="2" class="w-24 accent-emerald-400 cursor-pointer" />
+        </label>
+
+        <!-- 水平镜像（分光镜模式） -->
+        <button 
+          @click="isMirrored = !isMirrored"
+          :class="isMirrored ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50' : 'bg-zinc-800 text-zinc-300 border-transparent'"
+          class="px-3 py-1.5 rounded-lg border transition-colors cursor-pointer"
+        >
+          镜像翻转
+        </button>
+
+        <!-- 编辑/播放模式切换 -->
+        <button 
+          @click="toggleEdit"
+          :class="isEditing ? 'bg-blue-500 hover:bg-blue-600 text-white' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'"
+          class="px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+        >
+          {{ isEditing ? '完成编辑' : '编辑文稿' }}
+        </button>
+      </div>
+    </header>
+
+    <!-- 主体区域 -->
+    <main class="relative flex-1 overflow-hidden">
+      
+      <!-- 编辑模式 -->
+      <div v-if="isEditing" class="h-full p-6 flex flex-col max-w-4xl mx-auto">
+        <p class="text-sm text-zinc-400 mb-2">在这里输入或粘贴你的口播稿，完成后点击右上角「完成编辑」即可开始提词。</p>
+        <textarea 
+          v-model="scriptText"
+          class="flex-1 w-full p-5 bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-800 focus:outline-none focus:border-emerald-500 text-lg leading-relaxed resize-none"
+          placeholder="请输入提词内容..."
+        ></textarea>
+      </div>
+
+      <!-- 提词模式 -->
+      <div v-else class="relative h-full w-full">
+        <!-- 视线参考线（居中） -->
+        <div class="pointer-events-none absolute inset-x-0 top-1/3 flex items-center z-10 opacity-70">
+          <div class="w-4 h-4 -ml-2 bg-emerald-400 rotate-45"></div>
+          <div class="flex-1 border-t border-dashed border-emerald-400/50"></div>
+          <div class="w-4 h-4 -mr-2 bg-emerald-400 rotate-45"></div>
+        </div>
+
+        <!-- 滚动容器 -->
+        <div 
+          ref="scroller"
+          class="h-full overflow-y-auto no-scrollbar px-[10vw]"
+          :style="{ transform: isMirrored ? 'scaleX(-1)' : 'none' }"
+        >
+          <!-- 顶部留白，让第一行文字从参考线开始 -->
+          <div class="h-[33vh]"></div>
+          
+          <!-- 提词文本 -->
+          <div 
+            class="whitespace-pre-wrap font-semibold leading-snug tracking-wide text-center select-none pb-[60vh]"
+            :style="{ fontSize: fontSize + 'px' }"
+          >
+            {{ scriptText }}
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <script>
+    const { createApp, ref, onMounted, onUnmounted } = Vue;
+
+    createApp({
+      setup() {
+        const scriptText = ref(
+`欢迎使用简易提词器！
+
+这是一个使用单个 HTML 文件 + Vue 3 + Tailwind CSS 构建的轻量级提词工具。
+
+使用小贴士：
+1. 按键盘【空格键】可以随时开始或暂停滚动。
+2. 点击右上角「编辑文稿」可以粘贴你自己的演讲稿或口播稿。
+3. 如果你使用物理提词器（分光镜），请开启「镜像翻转」功能。
+4. 录制时，建议将视线保持在屏幕两侧绿色箭头指引的水平线上。
+
+现在，你可以拖动顶部滑块调整适合你的字号和滚动速度，然后开始录制吧！`
+        );
+
+        const isPlaying = ref(false);
+        const isEditing = ref(false);
+        const isMirrored = ref(false);
+        const speed = ref(2);
+        const fontSize = ref(56);
+        const scroller = ref(null);
+
+        let animationFrameId = null;
+        let currentScrollTop = 0;
+
+        // 平滑滚动循环
+        const scrollStep = () => {
+          if (!isPlaying.value || !scroller.value) return;
+
+          // 使用浮点累加，解决低速下 scrollTop 取整导致不滚动的问题
+          currentScrollTop += speed.value * 0.45;
+          scroller.value.scrollTop = currentScrollTop;
+
+          // 到达底部自动停止
+          if (scroller.value.scrollTop + scroller.value.clientHeight >= scroller.value.scrollHeight - 2) {
+            isPlaying.value = false;
+            return;
+          }
+
+          animationFrameId = requestAnimationFrame(scrollStep);
+        };
+
+        const togglePlay = () => {
+          if (isEditing.value) return;
+          
+          isPlaying.value = !isPlaying.value;
+          if (isPlaying.value) {
+            // 同步当前手动滚动的位置
+            if (scroller.value) {
+              currentScrollTop = scroller.value.scrollTop;
+            }
+            animationFrameId = requestAnimationFrame(scrollStep);
+          } else {
+            cancelAnimationFrame(animationFrameId);
+          }
+        };
+
+        const resetScroll = () => {
+          isPlaying.value = false;
+          cancelAnimationFrame(animationFrameId);
+          currentScrollTop = 0;
+          if (scroller.value) {
+            scroller.value.scrollTop = 0;
+          }
+        };
+
+        const toggleEdit = () => {
+          if (!isEditing.value && isPlaying.value) {
+            isPlaying.value = false;
+            cancelAnimationFrame(animationFrameId);
+          }
+          isEditing.value = !isEditing.value;
+        };
+
+        // 绑定空格键快捷控制播放/暂停
+        const handleKeydown = (e) => {
+          if (e.code === 'Space' && !isEditing.value) {
+            e.preventDefault();
+            togglePlay();
+          }
+        };
+
+        onMounted(() => {
+          window.addEventListener('keydown', handleKeydown);
+        });
+
+        onUnmounted(() => {
+          window.removeEventListener('keydown', handleKeydown);
+          cancelAnimationFrame(animationFrameId);
+        });
+
+        return {
+          scriptText,
+          isPlaying,
+          isEditing,
+          isMirrored,
+          speed,
+          fontSize,
+          scroller,
+          togglePlay,
+          resetScroll,
+          toggleEdit
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>

@@ -16,6 +16,7 @@
 ├── srt-extract.html   # SRT / VTT 字幕文本提取（去时间轴，只留台词）
 ├── calculator.html    # 报销记账计算器（四则运算 + 人民币大写 + 历史记录）
 ├── clash-verge.html   # Clash Verge 全局扩展脚本生成器（优选 IP → vless+ws 节点）
+├── teleprompter.html  # 简易提词器（口播稿平滑滚动、镜像翻转、字号/速度调节）
 └── README.md
 ```
 
@@ -52,12 +53,21 @@
 - 节点名格式：`【优选·电信】202610291430 DEN 57.92 MB/s`（时间戳取生成时刻）
 - 一键复制（含非 HTTPS 环境降级方案），纯前端、数据不上传
 
+### 🎙️ 简易提词器（teleprompter.html）
+- 在「编辑文稿」模式下输入或粘贴口播稿，点击「完成编辑」进入提词模式
+- **平滑滚动**：按 `Space` 或点击「开始」开始/暂停，支持手动滚动后从当前位置继续；滚动到底部自动停止
+- **回到顶部**：一键停止并重置滚动位置
+- 实时调节滚动速度（1–10）与字号（24–120px）
+- **镜像翻转**：水平镜像显示，适配分光镜式物理提词器
+- 屏幕上方 1/3 处有绿色虚线视线参考线，便于保持镜头视线
+- 纯前端、数据不上传
+
 ## 技术栈
 
 - 纯静态 HTML / CSS / JavaScript
 - Vue 3 与 Tailwind CSS **全部本地化**（`assets/` 目录），不依赖任何外部 CDN，国内访问无跨境请求、可离线使用
   - `assets/vue.global.prod.js`：Vue 3.5.44 生产版（取自 npmmirror）
-  - `assets/tailwind.css`：用 Tailwind CLI 3.4.17 预编译并按现有页面裁剪后的静态样式（约 12 KB，替代原来的浏览器端 JIT 版 `cdn.tailwindcss.com`，省掉 ~400 KB 脚本和运行时编译）
+  - `assets/tailwind.css`：用 Tailwind CLI 3.4.17 预编译并按现有页面裁剪后的静态样式（约 16 KB，替代原来的浏览器端 JIT 版 `cdn.tailwindcss.com`，省掉 ~400 KB 脚本和运行时编译）
 - 计算器与脚本生成器为原生 JS / Vue 实现，均无第三方依赖
 - 部署平台：[GitHub Pages](https://pages.github.com/)
 
