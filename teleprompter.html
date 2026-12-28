@@ -48,8 +48,8 @@
       <div class="flex flex-wrap items-center gap-5 text-sm text-zinc-300">
         <!-- 速度调节 -->
         <label class="flex items-center gap-2">
-          <span>速度: {{ speed }}</span>
-          <input type="range" v-model.number="speed" min="1" max="10" class="w-24 accent-emerald-400 cursor-pointer" />
+          <span>速度: {{ speed.toFixed(1) }}</span>
+          <input type="range" v-model.number="speed" min="1" max="3" step="0.1" class="w-24 accent-emerald-400 cursor-pointer" />
         </label>
 
         <!-- 字号调节 -->
@@ -83,7 +83,7 @@
       
       <!-- 编辑模式 -->
       <div v-if="isEditing" class="h-full p-6 flex flex-col max-w-4xl mx-auto">
-        <p class="text-sm text-zinc-400 mb-2">在这里输入或粘贴你的口播稿，完成后点击右上角「完成编辑」即可开始提词。</p>
+        <p class="text-sm text-zinc-400 mb-2">在这里输入或粘贴你的口播稿，完成后点击右上角「完成编辑」即可开始提词。文稿与参数会自动保存在本机浏览器中。</p>
         <textarea 
           v-model="scriptText"
           class="flex-1 w-full p-5 bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-800 focus:outline-none focus:border-emerald-500 text-lg leading-relaxed resize-none"
@@ -123,12 +123,10 @@
   </div>
 
   <script>
-    const { createApp, ref, onMounted, onUnmounted } = Vue;
+    const { createApp, ref, watch, onMounted, onUnmounted } = Vue;
 
-    createApp({
-      setup() {
-        const scriptText = ref(
-`欢迎使用简易提词器！
+    const STORAGE_KEY = 'toolbox.teleprompter.v1';
+    const DEFAULT_SCRIPT = `欢迎使用简易提词器！
 
 这是一个使用单个 HTML 文件 + Vue 3 + Tailwind CSS 构建的轻量级提词工具。
 
@@ -138,15 +136,49 @@
 3. 如果你使用物理提词器（分光镜），请开启「镜像翻转」功能。
 4. 录制时，建议将视线保持在屏幕两侧绿色箭头指引的水平线上。
 
-现在，你可以拖动顶部滑块调整适合你的字号和滚动速度，然后开始录制吧！`
-        );
+现在，你可以拖动顶部滑块调整适合你的字号和滚动速度，然后开始录制吧！`;
 
+    // 读取本地缓存，异常时回退到默认值
+    const loadState = () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    const toNumber = (value, min, max, fallback, digits) => {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return fallback;
+      const clamped = Math.min(max, Math.max(min, num));
+      return digits === undefined ? clamped : Number(clamped.toFixed(digits));
+    };
+
+    createApp({
+      setup() {
+        const saved = loadState() || {};
+
+        const scriptText = ref(typeof saved.scriptText === 'string' ? saved.scriptText : DEFAULT_SCRIPT);
         const isPlaying = ref(false);
         const isEditing = ref(false);
-        const isMirrored = ref(false);
-        const speed = ref(2);
-        const fontSize = ref(56);
+        const isMirrored = ref(saved.isMirrored === true);
+        const speed = ref(toNumber(saved.speed, 1, 3, 2, 1));
+        const fontSize = ref(toNumber(saved.fontSize, 24, 120, 56));
         const scroller = ref(null);
+
+        // 文稿与参数变化时自动写入浏览器缓存
+        watch([scriptText, speed, fontSize, isMirrored], () => {
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+              scriptText: scriptText.value,
+              speed: speed.value,
+              fontSize: fontSize.value,
+              isMirrored: isMirrored.value
+            }));
+          } catch (e) {
+            // 隐私模式或存储空间不足时忽略
+          }
+        });
 
         let animationFrameId = null;
         let currentScrollTop = 0;
