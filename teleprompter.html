@@ -83,7 +83,7 @@
       
       <!-- 编辑模式 -->
       <div v-if="isEditing" class="h-full p-6 flex flex-col max-w-4xl mx-auto">
-        <p class="text-sm text-zinc-400 mb-2">在这里输入或粘贴你的口播稿，完成后点击右上角「完成编辑」即可开始提词。文稿与参数会自动保存在本机浏览器中。</p>
+        <p class="text-sm text-zinc-400 mb-2">在这里输入或粘贴你的口播稿，完成后点击右上角「完成编辑」即可开始提词。文稿与参数会自动保存在本机浏览器中；提词时会在逗号、句号、分号等标点后自动换行。</p>
         <textarea 
           v-model="scriptText"
           class="flex-1 w-full p-5 bg-zinc-900 text-zinc-100 rounded-xl border border-zinc-800 focus:outline-none focus:border-emerald-500 text-lg leading-relaxed resize-none"
@@ -114,7 +114,7 @@
             class="whitespace-pre-wrap font-semibold leading-snug tracking-wide text-center select-none pb-[60vh]"
             :style="{ fontSize: fontSize + 'px' }"
           >
-            {{ scriptText }}
+            {{ displayText }}
           </div>
         </div>
       </div>
@@ -123,9 +123,33 @@
   </div>
 
   <script>
-    const { createApp, ref, watch, onMounted, onUnmounted } = Vue;
+    const { createApp, ref, computed, watch, onMounted, onUnmounted } = Vue;
 
     const STORAGE_KEY = 'toolbox.teleprompter.v1';
+
+    // 将中英文、全角半角的标点分割符视作换行符（保留标点本身在行尾）
+    const MARKER = '\u0001';
+    const DECIMAL_DOT = '\u0000';
+    const BREAK_CHARS = '，。、；：！？,.;:!?…．｡﹐﹑﹒﹔﹕﹖﹗';
+    const CLOSER_CHARS = '”’」』）》】）)]}"\'';
+    const OPENER_CHARS = '“‘「『"\'';
+    const escapeClass = (chars) => chars.replace(/[\\\]\^\-]/g, '\\$&');
+    const BREAK_RE = new RegExp(`([${escapeClass(BREAK_CHARS)}]+[${escapeClass(CLOSER_CHARS)}]*)[ \\t]*`, 'g');
+    const formatScript = (text) => {
+      if (!text) return '';
+      // 先保护小数点中的点（如 3.14 不拆行）
+      const guarded = text.replace(/\.(?=\d)/g, DECIMAL_DOT);
+      const marked = guarded.replace(BREAK_RE, (match, punct, offset, str) => {
+        // 标点后紧跟左引号时先不换行，避免引号孤零零落在下一行
+        if (OPENER_CHARS.includes(str.charAt(offset + match.length))) return match;
+        return punct + MARKER;
+      });
+      return marked
+        // 标点后已手动换行或位于末尾时不再补换行
+        .replace(new RegExp(`${MARKER}(?=\\r?\\n|$)`, 'g'), '')
+        .split(MARKER).join('\n')
+        .replace(new RegExp(DECIMAL_DOT, 'g'), '.');
+    };
     const DEFAULT_SCRIPT = `欢迎使用简易提词器！
 
 这是一个使用单个 HTML 文件 + Vue 3 + Tailwind CSS 构建的轻量级提词工具。
@@ -165,6 +189,7 @@
         const speed = ref(toNumber(saved.speed, 1, 3, 2, 1));
         const fontSize = ref(toNumber(saved.fontSize, 24, 120, 56));
         const scroller = ref(null);
+        const displayText = computed(() => formatScript(scriptText.value));
 
         // 文稿与参数变化时自动写入浏览器缓存
         watch([scriptText, speed, fontSize, isMirrored], () => {
@@ -251,6 +276,7 @@
 
         return {
           scriptText,
+          displayText,
           isPlaying,
           isEditing,
           isMirrored,
