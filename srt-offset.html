@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SRT 字幕时间偏移</title>
+  <!-- 本地资源，无外部 CDN 依赖（国内访问快且可离线使用） -->
+  <link rel="stylesheet" href="./assets/tailwind.css">
+  <style>
+    .mono { font-family: Consolas, ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .seg { display: inline-flex; border: 1px solid #d1d5db; border-radius: 0.5rem; overflow: hidden; background: #f3f4f6; }
+    .seg button { padding: 0.5rem 0.875rem; font-size: 0.875rem; font-weight: 600; line-height: 1.25rem; color: #4b5563; background: transparent; border: 0; cursor: pointer; }
+    .seg button + button { border-left: 1px solid #d1d5db; }
+    .seg button.dir-delay-on { background: #3b82f6; color: #fff; }
+    .seg button.dir-advance-on { background: #f59e0b; color: #fff; }
+    .hint-ok { color: #059669; }
+    .hint-err { color: #dc2626; }
+  </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-3 text-gray-800">
+  <div class="max-w-4xl mx-auto">
+    <a href="./index.html" class="text-blue-600 text-[15px] no-underline hover:underline">← 返回首页</a>
+
+    <h1 class="text-xl font-bold mt-3 mb-1">🕒 SRT 字幕时间偏移</h1>
+    <p class="text-gray-500 text-sm mb-4">上传或粘贴 .srt 字幕，输入偏移时间后点击「应用偏移」，所有字幕的时间轴会整体延后或提前，生成一份新的 .srt 文件。纯前端处理，文件不上传。</p>
+
+    <!-- 输入 -->
+    <div id="dropCard" class="bg-white rounded-2xl shadow p-4 mb-4">
+      <div class="font-bold mb-2 text-[15px]">输入字幕</div>
+
+      <div id="dropZone" class="border-2 border-dashed border-gray-300 rounded-xl px-4 py-5 text-center text-sm text-gray-500 mb-3 transition-colors">
+        <div class="mb-2">把 .srt 字幕文件拖到这里，或</div>
+        <label class="inline-block px-3.5 py-2 rounded-lg bg-blue-500 text-white text-sm font-semibold cursor-pointer active:opacity-80">
+          选择文件
+          <input id="fileInput" type="file" accept=".srt,.txt" class="hidden">
+        </label>
+        <div class="text-xs text-gray-400 mt-2">支持 .srt；自动识别 UTF-8 / GBK / UTF-16 编码</div>
+      </div>
+      <div id="fileInfo" class="hidden text-xs text-gray-500 mb-3 break-all"></div>
+
+      <label class="block text-xs text-gray-500 mb-1">或直接粘贴字幕内容</label>
+      <textarea id="srtInput" rows="7" spellcheck="false"
+                placeholder="1&#10;00:00:00,100 --> 00:00:03,888&#10;等 VPS 创建好，我们就可以在上面装代理服务了。&#10;&#10;2&#10;00:00:04,450 --> 00:00:07,913&#10;本套方案使用的，是一款开源的代理服务工具，"
+                class="mono w-full px-2.5 py-2 text-sm border border-gray-300 rounded-lg outline-none focus:border-blue-500 resize-y"></textarea>
+
+      <div class="mt-4">
+        <label for="offsetInput" class="block text-xs text-gray-500 mb-1">整体偏移时间</label>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="seg" id="dirSeg" role="group" aria-label="偏移方向">
+            <button type="button" data-dir="1" class="dir-delay-on">延后 +</button>
+            <button type="button" data-dir="-1">提前 −</button>
+          </div>
+          <input id="offsetInput" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="例如 00:02:36:41"
+                 class="mono px-2.5 py-2 text-sm border border-gray-300 rounded-lg outline-none focus:border-blue-500"
+                 style="width: 200px;">
+        </div>
+        <div id="offsetHint" class="text-xs mt-1.5 min-h-[16px] text-gray-400">格式：时:分:秒:毫秒（如 00:02:36:41）· 时:分:秒,毫秒（如 00:02:36,041）· 纯秒数（如 156 或 156.5）</div>
+      </div>
+
+      <div class="flex flex-wrap gap-2 mt-4">
+        <button id="shiftBtn"
+                class="px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm font-semibold active:opacity-80">应用偏移</button>
+        <button id="clearBtn"
+                class="px-4 py-2 rounded-lg bg-gray-100 text-gray-700 text-sm font-semibold active:bg-gray-200">清空</button>
+      </div>
+      <div id="status" class="text-xs mt-2 min-h-[16px]"></div>
+      <p class="text-xs text-gray-400">时间按毫秒整数计算，不会产生浮点误差。四段格式的最后一段按「毫秒」原样解析：00:02:36:41 即 2 分 36 秒 41 毫秒；若提前过多导致时间小于 0，会被截断为 00:00:00,000 并给出提示。</p>
+    </div>
+
+    <!-- 输出 -->
+    <div class="bg-white rounded-2xl shadow p-4 mb-6">
+      <div class="font-bold mb-1 text-[15px]">偏移结果</div>
+      <div id="stats" class="text-xs text-gray-500 mb-2 min-h-[16px]">尚未生成</div>
+      <textarea id="out" rows="16" readonly spellcheck="false"
+                placeholder="偏移后的 SRT 字幕会显示在这里"
+                class="mono w-full px-2.5 py-2 text-sm border border-gray-300 rounded-lg bg-gray-50 outline-none resize-y"></textarea>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="copyBtn"
+                class="px-4 py-2 rounded-lg bg-gray-700 text-white text-sm font-semibold active:opacity-80">复制 SRT</button>
+        <button id="downloadBtn"
+                class="px-4 py-2 rounded-lg bg-blue-500 text-white text-sm font-semibold active:opacity-80">下载 SRT</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"
+       class="fixed bottom-6 right-6 px-4 py-2.5 rounded-lg bg-emerald-500 text-white text-sm font-semibold opacity-0 pointer-events-none transition-opacity duration-200">已复制</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+
+  // 标准 SRT 时间轴行，兼容 1~3 位毫秒与时间轴后附带的坐标参数
+  const TS_RE = /^\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})(.*)$/;
+
+  let dir = 1;            // 1 = 延后（+），-1 = 提前（−）
+  let hasOutput = false;  // 是否已经生成过一次结果（用于输入变化时自动重算）
+  let baseName = '字幕';
+  let downloadName = '字幕_偏移.srt';
+  let autoTimer = null;
+
+  /* ---------- 状态提示 ---------- */
+  function setStatus(msg, kind) {
+    const el = $('status');
+    el.textContent = msg;
+    el.className = 'text-xs mt-2 min-h-[16px] ' +
+      (kind === 'ok' ? 'text-emerald-600' : kind === 'err' ? 'text-red-500' : 'text-gray-500');
+    if (kind === 'ok') {
+      setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 5000);
+    }
+  }
+
+  /* ---------- 解码文件（自动识别编码） ---------- */
+  function decodeBuffer(buf) {
+    const b = new Uint8Array(buf);
+    if (b.length >= 2) {
+      if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf);
+      if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch (e) {
+      try { return new TextDecoder('gb18030').decode(buf); }
+      catch (e2) { return new TextDecoder('utf-8').decode(buf); }
+    }
+  }
+
+  /* ---------- 时间工具 ---------- */
+  function pad(n, width) {
+    return String(n).padStart(width, '0');
+  }
+
+  // SRT 时间：00:02:36,041
+  function fmtSrt(ms) {
+    ms = Math.max(0, Math.round(ms));
+    const h = Math.floor(ms / 3600000);
+    const m = Math.floor((ms % 3600000) / 60000);
+    const s = Math.floor((ms % 60000) / 1000);
+    const r = ms % 1000;
+    return pad(h, 2) + ':' + pad(m, 2) + ':' + pad(s, 2) + ',' + pad(r, 3);
+  }
+
+  // 偏移量展示：00:02:36.041
+  function fmtOffset(ms) {
+    return fmtSrt(ms).replace(',', '.');
+  }
+
+  // 把小数秒字符串（如 "41" / "041" / "5"）按毫秒小数位解析：41 → 410ms，5 → 500ms
+  function fracToMs(frac) {
+    return parseInt((frac + '000').slice(0, 3), 10);
+  }
+
+  function intPart(str, name, max) {
+    if (!/^\d+$/.test(str)) return { ok: false, msg: name + '必须是整数' };
+    const v = parseInt(str, 10);
+    if (v > max) return { ok: false, msg: name + '不能大于 ' + max };
+    return { ok: true, v };
+  }
+
+  /*
+   * 解析偏移时间。支持：
+   *   00:02:36:41       时:分:秒:毫秒（最后一段按毫秒原样解析，41 即 41ms）
+   *   00:02:36,041      时:分:秒,毫秒（毫秒按小数位补齐：,41 即 410ms）
+   *   00:02:36.041      同上，点号分隔
+   *   00:02:36          时:分:秒
+   *   02:36             分:秒
+   *   156 / 156.5       纯秒数
+   * 可在最前面加 + / - 指定方向（- 表示提前），否则使用上方按钮选择的方向。
+   */
+  function parseOffset(raw) {
+    let s = String(raw == null ? '' : raw).trim();
+    if (!s) return { ok: false, msg: '请输入偏移时间' };
+
+    // 全角符号归一化
+    s = s.replace(/：/g, ':').replace(/，/g, ',').replace(/。/g, '.')
+         .replace(/＋/g, '+').replace(/[－−–—]/g, '-').replace(/\s+/g, '');
+    if (!s) return { ok: false, msg: '请输入偏移时间' };
+
+    let sign = 0;
+    if (s[0] === '+' || s[0] === '-') {
+      sign = s[0] === '-' ? -1 : 1;
+      s = s.slice(1);
+      if (!s) return { ok: false, msg: '请输入偏移时间' };
+    }
+
+    // 纯秒数：156 / 156.5
+    if (/^\d+(?:\.\d+)?$/.test(s)) {
+      const dot = s.indexOf('.');
+      const sec = parseInt(dot === -1 ? s : s.slice(0, dot), 10);
+      const frac = dot === -1 ? 0 : fracToMs(s.slice(dot + 1));
+      const ms = sec * 1000 + frac;
+      if (!Number.isSafeInteger(ms)) return { ok: false, msg: '时间数值过大' };
+      return { ok: true, ms, sign };
+    }
+
+    // 含小数点 / 逗号：时:分:秒.毫秒 或 分:秒.毫秒
+    if (/[.,]/.test(s)) {
+      const parts = s.split(':');
+      if (parts.length < 2 || parts.length > 3) {
+        return { ok: false, msg: '格式无法识别，示例：00:02:36,041' };
+      }
+      const last = parts.pop();
+      const lm = last.match(/^(\d+)[.,](\d+)$/);
+      if (!lm) return { ok: false, msg: '毫秒部分格式有误，示例：00:02:36,041' };
+
+      let h = 0, m = 0;
+      if (parts.length === 2) {
+        const rh = intPart(parts[0], '小时', 9999);
+        if (!rh.ok) return rh;
+        const rm = intPart(parts[1], '分钟', 59);
+        if (!rm.ok) return rm;
+        h = rh.v; m = rm.v;
+      } else {
+        const rm = intPart(parts[0], '分钟', 59);
+        if (!rm.ok) return rm;
+        m = rm.v;
+      }
+      const rs = intPart(lm[1], '秒', 59);
+      if (!rs.ok) return rs;
+      return { ok: true, ms: h * 3600000 + m * 60000 + rs.v * 1000 + fracToMs(lm[2]), sign };
+    }
+
+    // 纯冒号分隔：时:分:秒:毫秒 / 时:分:秒 / 分:秒
+    if (!/^\d+(?::\d+)*$/.test(s)) {
+      return { ok: false, msg: '格式无法识别，示例：00:02:36:41' };
+    }
+    const p = s.split(':');
+    if (p.length === 4) {
+      const rh = intPart(p[0], '小时', 9999);
+      if (!rh.ok) return rh;
+      const rm = intPart(p[1], '分钟', 59);
+      if (!rm.ok) return rm;
+      const rs = intPart(p[2], '秒', 59);
+      if (!rs.ok) return rs;
+      if (!/^\d{1,3}$/.test(p[3])) return { ok: false, msg: '毫秒需为 1~3 位数字' };
+      const msPart = parseInt(p[3], 10);
+      return { ok: true, ms: rh.v * 3600000 + rm.v * 60000 + rs.v * 1000 + msPart, sign };
+    }
+    if (p.length === 3 || p.length === 2) {
+      const h = p.length === 3 ? intPart(p[0], '小时', 9999) : { ok: true, v: 0 };
+      if (!h.ok) return h;
+      const m = intPart(p.length === 3 ? p[1] : p[0], '分钟', 59);
+      if (!m.ok) return m;
+      const sec = intPart(p.length === 3 ? p[2] : p[1], '秒', 59);
+      if (!sec.ok) return sec;
+      return { ok: true, ms: h.v * 3600000 + m.v * 60000 + sec.v * 1000, sign };
+    }
+    return { ok: false, msg: '格式无法识别，示例：00:02:36:41' };
+  }
+
+  function describeOffset(ms, sign) {
+    let secs = (ms / 1000).toFixed(3).replace(/\.?0+$/, '');
+    if (secs === '') secs = '0';
+    return (sign >= 0 ? '延后' : '提前') + ' ' + fmtOffset(ms) + '（' + secs + ' 秒）';
+  }
+
+  /* ---------- 核心：整体偏移 SRT ---------- */
+  function toMs(h, m, s, frac) {
+    return ((parseInt(h, 10) * 3600 + parseInt(m, 10) * 60 + parseInt(s, 10)) * 1000) + fracToMs(frac);
+  }
+
+  function shiftSrt(raw, offsetMs) {
+    const text = String(raw).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const blocks = text.split(/\n[ \t]*\n+/);
+    const cues = [];
+    let clamped = 0;
+    let firstStart = null;
+    let lastEnd = null;
+
+    for (const block of blocks) {
+      if (!block.trim()) continue;
+      const lines = block.split('\n');
+      const tsIdx = lines.findIndex((l) => TS_RE.test(l));
+      if (tsIdx === -1) continue;
+
+      const m = lines[tsIdx].match(TS_RE);
+      let start = toMs(m[1], m[2], m[3], m[4]) + offsetMs;
+      let end = toMs(m[5], m[6], m[7], m[8]) + offsetMs;
+      if (start < 0 || end < 0) clamped++;
+      if (start < 0) start = 0;
+      if (end < 0) end = 0;
+
+      const body = lines.slice(tsIdx + 1).join('\n').replace(/\s+$/, '');
+      const index = cues.length + 1;
+      const cue = index + '\n' + fmtSrt(start) + ' --> ' + fmtSrt(end) + (m[9] || '') +
+        (body ? '\n' + body : '');
+      cues.push(cue);
+
+      if (firstStart === null) firstStart = start;
+      lastEnd = end;
+    }
+
+    return {
+      text: cues.length ? cues.join('\n\n') + '\n' : '',
+      count: cues.length,
+      clamped: clamped,
+      firstStart: firstStart,
+      lastEnd: lastEnd,
+    };
+  }
+
+  /* ---------- 偏移量输入提示 ---------- */
+  function updateHint() {
+    const raw = $('offsetInput').value;
+    const hint = $('offsetHint');
+    if (!raw.trim()) {
+      hint.className = 'text-xs mt-1.5 min-h-[16px] text-gray-400';
+      hint.textContent = '格式：时:分:秒:毫秒（如 00:02:36:41）· 时:分:秒,毫秒（如 00:02:36,041）· 纯秒数（如 156 或 156.5）';
+      return null;
+    }
+    const p = parseOffset(raw);
+    if (!p.ok) {
+      hint.className = 'text-xs mt-1.5 min-h-[16px] hint-err';
+      hint.textContent = p.msg;
+      return null;
+    }
+    const sign = p.sign || dir;
+    hint.className = 'text-xs mt-1.5 min-h-[16px] hint-ok';
+    hint.textContent = '将整体' + describeOffset(p.ms, sign) +
+      (p.sign ? '（方向按输入的 ' + (p.sign > 0 ? '+' : '-') + ' 号生效）' : '');
+    return { ms: p.ms, sign: sign };
+  }
+
+  function syncDirUI() {
+    const btns = $('dirSeg').querySelectorAll('button[data-dir]');
+    btns.forEach((b) => {
+      const d = Number(b.getAttribute('data-dir'));
+      b.classList.remove('dir-delay-on', 'dir-advance-on');
+      if (d === dir) b.classList.add(d === 1 ? 'dir-delay-on' : 'dir-advance-on');
+    });
+  }
+
+  function resetOutput(statsText) {
+    $('out').value = '';
+    $('stats').textContent = statsText || '尚未生成';
+    hasOutput = false;
+  }
+
+  /* ---------- 执行偏移 ---------- */
+  function applyShift(auto) {
+    const raw = $('srtInput').value;
+    if (!raw.trim()) {
+      if (!auto) setStatus('请先选择 .srt 字幕文件或粘贴字幕内容', 'err');
+      return;
+    }
+
+    const p = updateHint();
+    if (!p) {
+      if (!auto) setStatus('偏移时间格式有误，请参考上方提示', 'err');
+      return;
+    }
+    if (p.ms === 0) {
+      if (!auto) setStatus('偏移时间为 0，无需调整', 'err');
+      return;
+    }
+
+    const offsetMs = p.sign * p.ms;
+    const res = shiftSrt(raw, offsetMs);
+
+    if (res.count === 0) {
+      resetOutput('未识别到 SRT 字幕');
+      if (!auto) setStatus('未识别到 SRT 字幕，请确认包含 00:00:01,000 --> 00:00:02,000 这样的时间轴行', 'err');
+      return;
+    }
+
+    $('out').value = res.text;
+    hasOutput = true;
+
+    const signTag = p.sign >= 0 ? '+' : '-';
+    downloadName = baseName + '_' + signTag + fmtOffset(p.ms).replace(/:/g, '.') + '.srt';
+
+    const meta = [
+      '字幕 ' + res.count + ' 条',
+      '整体' + describeOffset(p.ms, p.sign),
+      '新时间范围 ' + fmtSrt(res.firstStart) + ' → ' + fmtSrt(res.lastEnd),
+    ];
+    if (res.clamped > 0) meta.push('其中 ' + res.clamped + ' 条起始时间已截断为 00:00:00,000');
+    $('stats').textContent = meta.join(' · ');
+
+    if (res.clamped > 0) {
+      setStatus('偏移完成，但有 ' + res.clamped + ' 条字幕被截断到 00:00:00,000，请检查提前量是否过大', 'err');
+    } else {
+      setStatus(auto ? '已按新的偏移量更新结果' : '偏移完成，共生成 ' + res.count + ' 条字幕', 'ok');
+    }
+  }
+
+  function scheduleAuto() {
+    if (!hasOutput) return;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => {
+      if (!hasOutput) return;
+      const raw = $('offsetInput').value;
+      if (!raw.trim() || !$('srtInput').value.trim()) return;
+      const p = parseOffset(raw);
+      if (p.ok && p.ms > 0) applyShift(true);
+    }, 250);
+  }
+
+  /* ---------- 文件加载 ---------- */
+  async function loadFiles(files) {
+    const all = Array.from(files || []);
+    if (!all.length) return;
+    const subs = all.filter((f) => /\.(srt|txt)$/i.test(f.name));
+    const use = subs.length ? subs : all;
+    const f = use[0];
+
+    let text;
+    try {
+      const buf = await f.arrayBuffer();
+      text = decodeBuffer(buf);
+    } catch (e) {
+      setStatus('文件读取失败，请重试或直接粘贴字幕文本', 'err');
+      return;
+    }
+
+    $('srtInput').value = text;
+    baseName = f.name.replace(/\.[^.]+$/, '') || '字幕';
+    downloadName = baseName + '_偏移.srt';
+
+    const info = $('fileInfo');
+    info.textContent = '已载入 ' + f.name + '（' + (f.size / 1024).toFixed(1) + ' KB）' +
+      (use.length > 1 ? '，已忽略其余 ' + (use.length - 1) + ' 个文件' : '');
+    info.classList.remove('hidden');
+
+    resetOutput('尚未生成');
+
+    const probe = shiftSrt(text, 0);
+    if (probe.count === 0) {
+      setStatus('文件中未识别到 SRT 字幕，请确认格式包含「00:00:01,000 --> 00:00:02,000」时间轴行', 'err');
+      return;
+    }
+
+    const parsed = parseOffset($('offsetInput').value);
+    if (parsed.ok && parsed.ms > 0) {
+      applyShift(true);
+    } else {
+      $('stats').textContent = '已载入 ' + probe.count + ' 条字幕，尚未偏移';
+      setStatus('已载入 ' + probe.count + ' 条字幕，请输入偏移时间后点击「应用偏移」', 'ok');
+    }
+  }
+
+  function clearAll() {
+    $('srtInput').value = '';
+    $('offsetInput').value = '';
+    $('fileInfo').textContent = '';
+    $('fileInfo').classList.add('hidden');
+    $('fileInput').value = '';
+    $('status').textContent = '';
+    resetOutput('尚未生成');
+    updateHint();
+    baseName = '字幕';
+    downloadName = '字幕_偏移.srt';
+    dir = 1;
+    syncDirUI();
+  }
+
+  /* ---------- 复制 / 下载 ---------- */
+  function flashToast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.remove('opacity-0');
+    t.classList.add('opacity-100');
+    setTimeout(() => {
+      t.classList.add('opacity-0');
+      t.classList.remove('opacity-100');
+    }, 1200);
+  }
+
+  function copyOut() {
+    const out = $('out');
+    if (!out.value) { setStatus('先应用偏移生成结果再复制', 'err'); return; }
+
+    const done = () => flashToast('已复制 SRT');
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(out.value).then(done).catch(() => {
+        out.select();
+        document.execCommand('copy');
+        done();
+      });
+    } else {
+      out.select();
+      document.execCommand('copy');
+      done();
+    }
+  }
+
+  function downloadOut() {
+    const text = $('out').value;
+    if (!text) { setStatus('先应用偏移生成结果再下载', 'err'); return; }
+
+    const blob = new Blob(['\uFEFF' + text], { type: 'application/x-subrip;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = downloadName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    flashToast('已开始下载');
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  $('shiftBtn').addEventListener('click', () => applyShift(false));
+  $('clearBtn').addEventListener('click', clearAll);
+  $('copyBtn').addEventListener('click', copyOut);
+  $('downloadBtn').addEventListener('click', downloadOut);
+
+  $('fileInput').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    loadFiles(files);
+    e.target.value = ''; // 允许重复选择同一文件
+  });
+
+  $('dirSeg').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-dir]');
+    if (!btn) return;
+    dir = Number(btn.getAttribute('data-dir'));
+    syncDirUI();
+    updateHint();
+    scheduleAuto();
+  });
+
+  $('offsetInput').addEventListener('input', () => {
+    updateHint();
+    scheduleAuto();
+  });
+  $('offsetInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); applyShift(false); }
+  });
+
+  $('srtInput').addEventListener('input', scheduleAuto);
+
+  // 拖拽：整张输入卡片接收，dropZone 高亮
+  const dropCard = $('dropCard');
+  const dropZone = $('dropZone');
+  const highlight = (on) => {
+    dropZone.classList.toggle('border-blue-400', on);
+    dropZone.classList.toggle('bg-blue-50', on);
+  };
+  dropCard.addEventListener('dragenter', (e) => { e.preventDefault(); highlight(true); });
+  dropCard.addEventListener('dragover', (e) => { e.preventDefault(); highlight(true); });
+  dropCard.addEventListener('dragleave', (e) => {
+    if (!dropCard.contains(e.relatedTarget)) highlight(false);
+  });
+  dropCard.addEventListener('drop', (e) => {
+    e.preventDefault();
+    highlight(false);
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) loadFiles(files);
+  });
+  // 防止文件拖到页面其他位置时浏览器直接打开文件
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => e.preventDefault());
+
+  syncDirUI();
+  updateHint();
+})();
+</script>
+</body>
+</html>
